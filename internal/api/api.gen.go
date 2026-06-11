@@ -8960,6 +8960,14 @@ type ListContactsParams struct {
 		TagIds *string `json:"tag_ids,omitempty"`
 	} `json:"filter,omitempty"`
 
+	// StoredFilterId The `id` (integer) or `public_id` (string) of a saved `Refine::StoredFilter` scoped to this workspace. Returned by `POST /api/v2/workspaces/{workspace_id}/contacts/filters` (with `save: true`) or by the RefineFilter endpoints. Applies the saved filter's criteria to the results, composed (AND) with any `filter[…]` params.
+	// **Requires funnel-creation API access** — returns 403 for untrusted platforms. Returns 422 if the filter is unknown, invalid, or belongs to a different workspace. When both `stored_filter_id` and `stable_id` are supplied, `stable_id` takes precedence.
+	StoredFilterId *string `form:"stored_filter_id,omitempty" json:"stored_filter_id,omitempty"`
+
+	// StableId A URL-encoded Refine `stable_id` token — the standard gzip+base64 full-state format used by both the contacts/filters API endpoint and the server-rendered filter UI, making the tokens interoperable. Returned by `POST /api/v2/workspaces/{workspace_id}/contacts/filters` in the `stable_id` field. Applies the encoded filter criteria to the results, composed (AND) with any `filter[…]` params.
+	// **Requires funnel-creation API access** — returns 403 for untrusted platforms. Returns 422 if the token is not a valid Refine stable_id, is not a ContactsFilter, or (for callers without the unrestricted internal flag) uses grouped/nested or `or` conditions disallowed by the public-API SafeConditionPolicy. When both `stored_filter_id` and `stable_id` are supplied, `stable_id` takes precedence.
+	StableId *string `form:"stable_id,omitempty" json:"stable_id,omitempty"`
+
 	// Expand Expand additional data in the response. Use `expand[]=field_name` to include optional fields (e.g., `expand[]=email_engagement`). See the [Expanding guide](https://developers.myclickfunnels.com/docs/expand) for available fields and examples.
 	Expand *ExpandContactFields `form:"expand[],omitempty" json:"expand[],omitempty"`
 }
@@ -8987,6 +8995,18 @@ type CreateContactsParams struct {
 
 // CreateContactsParamsExpand defines parameters for CreateContacts.
 type CreateContactsParamsExpand string
+
+// GenerateContactFilterJSONBody defines parameters for GenerateContactFilter.
+type GenerateContactFilterJSONBody struct {
+	// Name Human-readable name for the saved filter. Only used when `save` is `true`. Must be unique within the workspace when provided.
+	Name *string `json:"name,omitempty"`
+
+	// Save When `true`, persists the generated filter as a reusable `Refine::StoredFilter`. The saved filter identity fields are included in the response.
+	Save *bool `json:"save,omitempty"`
+
+	// Text Natural-language description of the audience or filter to generate.
+	Text string `json:"text"`
+}
 
 // ListContactsTagsParams defines parameters for ListContactsTags.
 type ListContactsTagsParams struct {
@@ -10146,6 +10166,9 @@ type UpdateWorkspacesJSONRequestBody UpdateWorkspacesJSONBody
 // CreateContactsJSONRequestBody defines body for CreateContacts for application/json ContentType.
 type CreateContactsJSONRequestBody CreateContactsJSONBody
 
+// GenerateContactFilterJSONRequestBody defines body for GenerateContactFilter for application/json ContentType.
+type GenerateContactFilterJSONRequestBody GenerateContactFilterJSONBody
+
 // CreateContactsTagsJSONRequestBody defines body for CreateContactsTags for application/json ContentType.
 type CreateContactsTagsJSONRequestBody CreateContactsTagsJSONBody
 
@@ -11227,6 +11250,11 @@ type ClientInterface interface {
 	CreateContactsWithBody(ctx context.Context, workspaceId int, params *CreateContactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	CreateContacts(ctx context.Context, workspaceId int, params *CreateContactsParams, body CreateContactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GenerateContactFilterWithBody request with any body
+	GenerateContactFilterWithBody(ctx context.Context, workspaceId int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	GenerateContactFilter(ctx context.Context, workspaceId int, body GenerateContactFilterJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListContactsTags request
 	ListContactsTags(ctx context.Context, workspaceId int, params *ListContactsTagsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -14725,6 +14753,30 @@ func (c *Client) CreateContactsWithBody(ctx context.Context, workspaceId int, pa
 
 func (c *Client) CreateContacts(ctx context.Context, workspaceId int, params *CreateContactsParams, body CreateContactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateContactsRequest(c.Server, workspaceId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GenerateContactFilterWithBody(ctx context.Context, workspaceId int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGenerateContactFilterRequestWithBody(c.Server, workspaceId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GenerateContactFilter(ctx context.Context, workspaceId int, body GenerateContactFilterJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGenerateContactFilterRequest(c.Server, workspaceId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -25537,6 +25589,38 @@ func NewListContactsRequest(server string, workspaceId int, params *ListContacts
 
 		}
 
+		if params.StoredFilterId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "stored_filter_id", runtime.ParamLocationQuery, *params.StoredFilterId); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.StableId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "stable_id", runtime.ParamLocationQuery, *params.StableId); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
 		if params.Expand != nil {
 
 			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "expand[]", runtime.ParamLocationQuery, *params.Expand); err != nil {
@@ -25621,6 +25705,53 @@ func NewCreateContactsRequestWithBody(server string, workspaceId int, params *Cr
 		}
 
 		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGenerateContactFilterRequest calls the generic GenerateContactFilter builder with application/json body
+func NewGenerateContactFilterRequest(server string, workspaceId int, body GenerateContactFilterJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewGenerateContactFilterRequestWithBody(server, workspaceId, "application/json", bodyReader)
+}
+
+// NewGenerateContactFilterRequestWithBody generates requests for GenerateContactFilter with any type of body
+func NewGenerateContactFilterRequestWithBody(server string, workspaceId int, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "workspace_id", runtime.ParamLocationPath, workspaceId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/workspaces/%s/contacts/filters", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
 	}
 
 	req, err := http.NewRequest("POST", queryURL.String(), body)
@@ -30806,6 +30937,11 @@ type ClientWithResponsesInterface interface {
 	CreateContactsWithBodyWithResponse(ctx context.Context, workspaceId int, params *CreateContactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateContactsResponse, error)
 
 	CreateContactsWithResponse(ctx context.Context, workspaceId int, params *CreateContactsParams, body CreateContactsJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateContactsResponse, error)
+
+	// GenerateContactFilterWithBodyWithResponse request with any body
+	GenerateContactFilterWithBodyWithResponse(ctx context.Context, workspaceId int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateContactFilterResponse, error)
+
+	GenerateContactFilterWithResponse(ctx context.Context, workspaceId int, body GenerateContactFilterJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateContactFilterResponse, error)
 
 	// ListContactsTagsWithResponse request
 	ListContactsTagsWithResponse(ctx context.Context, workspaceId int, params *ListContactsTagsParams, reqEditors ...RequestEditorFn) (*ListContactsTagsResponse, error)
@@ -36913,8 +37049,14 @@ type ListContactsResponse struct {
 	JSON401      *struct {
 		Error *string `json:"error,omitempty"`
 	}
+	JSON403 *struct {
+		Error *string `json:"error,omitempty"`
+	}
 	JSON404 *struct {
 		// Error Not found - This usually happens when you try to access a record that does not exist in your account. It can also happen when the provided parent record is missing, e.g. you have put in a non-existent Workspaces parent ID.
+		Error *string `json:"error,omitempty"`
+	}
+	JSON422 *struct {
 		Error *string `json:"error,omitempty"`
 	}
 }
@@ -36957,6 +37099,74 @@ func (r CreateContactsResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r CreateContactsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GenerateContactFilterResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *struct {
+		// CreatedAt When the saved filter was created. Only present when `save` was `true`.
+		CreatedAt *time.Time `json:"created_at,omitempty"`
+
+		// Filter The structured filter generated from the natural-language description.
+		Filter struct {
+			// Conjunction How the criteria are joined — `and` (all must match) or `or` (any must match).
+			Conjunction GenerateContactFilter201FilterConjunction `json:"conjunction"`
+
+			// Criteria Ordered list of filter criteria.
+			Criteria []RefineFilterCriterion `json:"criteria"`
+		} `json:"filter"`
+
+		// Id Saved filter ID. Only present when `save` was `true`.
+		Id *int `json:"id,omitempty"`
+
+		// Name Name of the saved filter. Only present when `save` was `true`.
+		Name *string `json:"name,omitempty"`
+
+		// PublicId Obfuscated saved filter ID. Only present when `save` was `true`.
+		PublicId *string `json:"public_id,omitempty"`
+
+		// StableId URL-encoded Refine `stable_id` token in the standard gzip+base64 full-state format — interoperable with the server-rendered filter UI. Pass as `?stable_id=…` to the contacts index (`GET /api/v2/workspaces/{workspace_id}/contacts`) to apply this filter to the results. Always present in the response.
+		StableId string `json:"stable_id"`
+
+		// UpdatedAt When the saved filter was last updated. Only present when `save` was `true`.
+		UpdatedAt *time.Time `json:"updated_at,omitempty"`
+
+		// WorkspaceId Workspace ID. Only present when `save` was `true`.
+		WorkspaceId *int `json:"workspace_id,omitempty"`
+	}
+	JSON400 *struct {
+		Error *string `json:"error,omitempty"`
+	}
+	JSON401 *struct {
+		Error *string `json:"error,omitempty"`
+	}
+	JSON403 *struct {
+		Error *string `json:"error,omitempty"`
+	}
+	JSON404 *struct {
+		Error *string `json:"error,omitempty"`
+	}
+	JSON422 *struct {
+		Error *string `json:"error,omitempty"`
+	}
+}
+type GenerateContactFilter201FilterConjunction string
+
+// Status returns HTTPResponse.Status
+func (r GenerateContactFilterResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GenerateContactFilterResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -41125,6 +41335,23 @@ func (c *ClientWithResponses) CreateContactsWithResponse(ctx context.Context, wo
 		return nil, err
 	}
 	return ParseCreateContactsResponse(rsp)
+}
+
+// GenerateContactFilterWithBodyWithResponse request with arbitrary body returning *GenerateContactFilterResponse
+func (c *ClientWithResponses) GenerateContactFilterWithBodyWithResponse(ctx context.Context, workspaceId int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateContactFilterResponse, error) {
+	rsp, err := c.GenerateContactFilterWithBody(ctx, workspaceId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGenerateContactFilterResponse(rsp)
+}
+
+func (c *ClientWithResponses) GenerateContactFilterWithResponse(ctx context.Context, workspaceId int, body GenerateContactFilterJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateContactFilterResponse, error) {
+	rsp, err := c.GenerateContactFilter(ctx, workspaceId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGenerateContactFilterResponse(rsp)
 }
 
 // ListContactsTagsWithResponse request returning *ListContactsTagsResponse
@@ -51066,6 +51293,15 @@ func ParseListContactsResponse(rsp *http.Response) (*ListContactsResponse, error
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest struct {
+			Error *string `json:"error,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest struct {
 			// Error Not found - This usually happens when you try to access a record that does not exist in your account. It can also happen when the provided parent record is missing, e.g. you have put in a non-existent Workspaces parent ID.
@@ -51075,6 +51311,15 @@ func ParseListContactsResponse(rsp *http.Response) (*ListContactsResponse, error
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest struct {
+			Error *string `json:"error,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
 
 	}
 
@@ -51119,6 +51364,107 @@ func ParseCreateContactsResponse(rsp *http.Response) (*CreateContactsResponse, e
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGenerateContactFilterResponse parses an HTTP response from a GenerateContactFilterWithResponse call
+func ParseGenerateContactFilterResponse(rsp *http.Response) (*GenerateContactFilterResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GenerateContactFilterResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest struct {
+			// CreatedAt When the saved filter was created. Only present when `save` was `true`.
+			CreatedAt *time.Time `json:"created_at,omitempty"`
+
+			// Filter The structured filter generated from the natural-language description.
+			Filter struct {
+				// Conjunction How the criteria are joined — `and` (all must match) or `or` (any must match).
+				Conjunction GenerateContactFilter201FilterConjunction `json:"conjunction"`
+
+				// Criteria Ordered list of filter criteria.
+				Criteria []RefineFilterCriterion `json:"criteria"`
+			} `json:"filter"`
+
+			// Id Saved filter ID. Only present when `save` was `true`.
+			Id *int `json:"id,omitempty"`
+
+			// Name Name of the saved filter. Only present when `save` was `true`.
+			Name *string `json:"name,omitempty"`
+
+			// PublicId Obfuscated saved filter ID. Only present when `save` was `true`.
+			PublicId *string `json:"public_id,omitempty"`
+
+			// StableId URL-encoded Refine `stable_id` token in the standard gzip+base64 full-state format — interoperable with the server-rendered filter UI. Pass as `?stable_id=…` to the contacts index (`GET /api/v2/workspaces/{workspace_id}/contacts`) to apply this filter to the results. Always present in the response.
+			StableId string `json:"stable_id"`
+
+			// UpdatedAt When the saved filter was last updated. Only present when `save` was `true`.
+			UpdatedAt *time.Time `json:"updated_at,omitempty"`
+
+			// WorkspaceId Workspace ID. Only present when `save` was `true`.
+			WorkspaceId *int `json:"workspace_id,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest struct {
+			Error *string `json:"error,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest struct {
+			Error *string `json:"error,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest struct {
+			Error *string `json:"error,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest struct {
+			Error *string `json:"error,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest struct {
+			Error *string `json:"error,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
 
 	}
 

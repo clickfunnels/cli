@@ -30,9 +30,10 @@ type opSpec struct {
 // generating generic equivalents for them to avoid two ways of doing the same
 // thing. Everything else in the API is exposed generically.
 var curatedTags = map[string]bool{
-	"Team":        true,
-	"Contact":     true,
-	"Blogs::Post": true,
+	"Team":             true,
+	"Contact":          true,
+	"Contacts::Filter": true,
+	"Blogs::Post":      true,
 }
 
 const genericGroupID = "api"

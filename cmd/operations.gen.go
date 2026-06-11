@@ -206,6 +206,7 @@ var generatedOperations = []opSpec{
 	{Tag: "Blog", OpID: "listBlogs", Summary: "List Blogs", Method: "get", Path: "/workspaces/{workspace_id}/blogs"},
 	{Tag: "Contact", OpID: "listContacts", Summary: "List Contacts", Method: "get", Path: "/workspaces/{workspace_id}/contacts"},
 	{Tag: "Contact", OpID: "createContacts", Summary: "Create Contact", Method: "post", Path: "/workspaces/{workspace_id}/contacts"},
+	{Tag: "Contacts::Filter", OpID: "generateContactFilter", Summary: "Generate a Contact Filter", Method: "post", Path: "/workspaces/{workspace_id}/contacts/filters"},
 	{Tag: "Contacts::Tag", OpID: "listContactsTags", Summary: "List Tags", Method: "get", Path: "/workspaces/{workspace_id}/contacts/tags"},
 	{Tag: "Contacts::Tag", OpID: "createContactsTags", Summary: "Create Tag", Method: "post", Path: "/workspaces/{workspace_id}/contacts/tags"},
 	{Tag: "Contact", OpID: "upsertContacts", Summary: "Upsert a Contact", Method: "post", Path: "/workspaces/{workspace_id}/contacts/upsert"},

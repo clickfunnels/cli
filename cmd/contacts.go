@@ -23,6 +23,7 @@ func newContactsCmd() *cobra.Command {
 	cmd.AddCommand(newContactsCreateCmd())
 	cmd.AddCommand(newContactsUpdateCmd())
 	cmd.AddCommand(newContactsDeleteCmd())
+	cmd.AddCommand(newContactsFiltersCmd())
 	return cmd
 }
 
@@ -35,10 +36,14 @@ func contactColumns() []output.Column[api.ContactAttributes] {
 }
 
 func newContactsListCmd() *cobra.Command {
-	var after string
+	var after, storedFilterID, stableID string
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List contacts in the active workspace",
+		Long: "List contacts in the active workspace.\n\n" +
+			"Apply a saved Refine filter with --stored-filter-id (its id or public id), " +
+			"or a serialized filter token with --stable-id. Generate either with " +
+			"`cf contacts filters generate`.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			format, err := outputFormat(cmd)
 			if err != nil {
@@ -53,6 +58,12 @@ func newContactsListCmd() *cobra.Command {
 			if after != "" {
 				a := api.After(after)
 				params.After = &a
+			}
+			if storedFilterID != "" {
+				params.StoredFilterId = &storedFilterID
+			}
+			if stableID != "" {
+				params.StableId = &stableID
 			}
 			resp, err := client.ListContactsWithResponse(cmd.Context(), int(account.WorkspaceID), params)
 			if err != nil {
@@ -69,13 +80,22 @@ func newContactsListCmd() *cobra.Command {
 			}
 			if format == output.Table {
 				if next := api.Cursor(resp.HTTPResponse); next != "" {
-					fmt.Println(ui.Subtle.Render(fmt.Sprintf("\nMore results — fetch with: cf contacts list --after %s", next)))
+					hint := fmt.Sprintf("\nMore results — fetch with: cf contacts list --after %s", next)
+					if storedFilterID != "" {
+						hint += " --stored-filter-id " + storedFilterID
+					}
+					if stableID != "" {
+						hint += " --stable-id " + stableID
+					}
+					fmt.Println(ui.Subtle.Render(hint))
 				}
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&after, "after", "", "pagination cursor from a previous page")
+	cmd.Flags().StringVar(&storedFilterID, "stored-filter-id", "", "apply a saved Refine filter by its id or public id")
+	cmd.Flags().StringVar(&stableID, "stable-id", "", "apply a serialized Refine filter token (takes precedence over --stored-filter-id)")
 	return cmd
 }
 
@@ -287,6 +307,77 @@ func newContactsDeleteCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "skip the confirmation prompt")
+	return cmd
+}
+
+// newContactsFiltersCmd groups the AI-powered contact filter commands.
+func newContactsFiltersCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "filters",
+		Short: "Generate AI-powered contact filters (BETA)",
+	}
+	cmd.AddCommand(newContactsFiltersGenerateCmd())
+	return cmd
+}
+
+// newContactsFiltersGenerateCmd translates a natural-language audience
+// description into a contact filter and prints the tokens to apply it.
+func newContactsFiltersGenerateCmd() *cobra.Command {
+	var (
+		save bool
+		name string
+	)
+	cmd := &cobra.Command{
+		Use:   "generate <description>",
+		Short: "Generate a contact filter from a natural-language description (BETA)",
+		Long: "Translate a natural-language audience description into a contact filter " +
+			"using an AI model.\n\n" +
+			"Prints a stable_id you can pass to `cf contacts list --stable-id`. With --save, " +
+			"the filter is also persisted and its id/public id are returned for use with " +
+			"`cf contacts list --stored-filter-id`.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := outputFormat(cmd)
+			if err != nil {
+				return err
+			}
+			client, account, err := authedClient(cmd)
+			if err != nil {
+				return err
+			}
+
+			body := api.GenerateContactFilterJSONRequestBody{Text: args[0]}
+			if cmd.Flags().Changed("save") {
+				body.Save = &save
+			}
+			if name != "" {
+				body.Name = &name
+			}
+			resp, err := client.GenerateContactFilterWithResponse(cmd.Context(), int(account.WorkspaceID), body)
+			if err != nil {
+				return err
+			}
+			filter := resp.JSON201
+			if filter == nil {
+				return fmt.Errorf("unexpected response generating filter: %s", resp.Status())
+			}
+
+			if format != output.Table {
+				return output.Object(os.Stdout, format, filter)
+			}
+			fmt.Printf("%s Generated contact filter\n", ui.Success.Render(ui.Check))
+			fmt.Printf("  %s%s\n", ui.Subtle.Render("stable id: "), ui.Accent.Render(filter.StableId))
+			if filter.PublicId != nil {
+				fmt.Printf("  %s%s\n", ui.Subtle.Render("saved id:  "), ui.Accent.Render(*filter.PublicId))
+				fmt.Println(ui.Subtle.Render("\nApply it:  cf contacts list --stored-filter-id " + *filter.PublicId))
+			} else {
+				fmt.Println(ui.Subtle.Render("\nApply it:  cf contacts list --stable-id " + filter.StableId))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&save, "save", false, "persist the filter as a reusable stored filter")
+	cmd.Flags().StringVar(&name, "name", "", "name for the saved filter (used with --save)")
 	return cmd
 }
 
